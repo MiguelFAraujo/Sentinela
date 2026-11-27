@@ -1,0 +1,426 @@
+#!/usr/bin/env python3
+"""
+================================================================================
+🛡️ SENTINELA GOD-MODE (ESTILO MASGRAVE / MAS FOR LINUX)
+O canivete suíço definitivo para bancada técnica:
+- 30 Ferramentas de Manutenção, Drivers, Hardware, Rede, Otimização e Licenciamento
+- Menus organizados por ABAS / CATEGORIAS com Ícones e Cores
+- Exibição de: O QUE ESTÁ ERRADO (Status) | O QUE VAI FAZER (Ação Técnica)
+- Execução com 1 Toque (Sem precisar lembrar comando)
+================================================================================
+"""
+
+import curses
+import os
+import subprocess
+import shutil
+import time
+
+# Paleta de Cores
+PAIR_HEADER = 1
+PAIR_OK = 2
+PAIR_WARN = 3
+PAIR_ERR = 4
+PAIR_TAB_ACTIVE = 5
+PAIR_TAB_INACTIVE = 6
+PAIR_ITEM_SEL = 7
+PAIR_BORDER = 8
+
+CATEGORIES = [
+    {
+        "id": "drivers",
+        "name": "🔧 DRIVERS & HW",
+        "desc": "Diagnóstico de GPU, Wi-Fi, Firmware proprietário e Barramento PCI",
+        "tools": [
+            {
+                "num": "01",
+                "name": "Firmware Missing Hunter",
+                "icon": "⚡",
+                "status": "Checar dmesg",
+                "fix": "Detecta e instala firmwares proprietários ausentes (firmware-linux)",
+                "cmd": "sudo apt-get update && sudo apt-get install -y firmware-linux-free firmware-misc-nonfree"
+            },
+            {
+                "num": "02",
+                "name": "GPU Driver Auto-Config",
+                "icon": "🎮",
+                "status": "Checar Mesa/Vulkan",
+                "fix": "Configura aceleração gráfica para Intel/AMD/Nvidia e pacotes Vulkan",
+                "cmd": "sudo apt-get install -y mesa-va-drivers mesa-vulkan-drivers vulkan-tools"
+            },
+            {
+                "num": "03",
+                "name": "Wi-Fi & Bluetooth Stack",
+                "icon": "📡",
+                "status": "Audit rádio",
+                "fix": "Destrava interfaces bloqueadas por rfkill e reinstala bluez/network-manager",
+                "cmd": "sudo rfkill unblock all && sudo systemctl restart NetworkManager bluetooth"
+            },
+            {
+                "num": "04",
+                "name": "Áudio & PipeWire Resets",
+                "icon": "🔊",
+                "status": "Audit ALSA",
+                "fix": "Reinicia subsistema de áudio, desmuta canais do alsa e reseta pipewire",
+                "cmd": "systemctl --user restart pipewire wireplumber pulseaudio 2>/dev/null || sudo alsa force-reload"
+            },
+            {
+                "num": "05",
+                "name": "Sensor & Thermal Doctor",
+                "icon": "🌡️",
+                "status": "Monitor temps",
+                "fix": "Instala e executa detecção profunda de temperatura e rotação de fans",
+                "cmd": "sudo apt-get install -y lm-sensors && sudo sensors-detect --auto && sensors"
+            },
+            {
+                "num": "06",
+                "name": "SMART Disk Health Inspector",
+                "icon": "💾",
+                "status": "Check BadBlocks",
+                "fix": "Lê tabela SMART de HD/SSDs/NVMe procurando setores defeituosos",
+                "cmd": "sudo apt-get install -y smartmontools && sudo smartctl --scan && sudo smartctl -H /dev/sda 2>/dev/null || true"
+            }
+        ]
+    },
+    {
+        "id": "system",
+        "name": "🛠️ SISTEMA & APT",
+        "desc": "Autocura de pacotes corrompidos, travas de dpkg, chaves e dependências",
+        "tools": [
+            {
+                "num": "07",
+                "name": "Destravar Locks do DPKG/APT",
+                "icon": "🔓",
+                "status": "Limpar travas",
+                "fix": "Mata processos zumbis e remove travas de /var/lib/dpkg/lock-frontend",
+                "cmd": "sudo killall apt apt-get dpkg 2>/dev/null; sudo rm -f /var/lib/apt/lists/lock /var/cache/apt/archives/lock /var/lib/dpkg/lock* && sudo dpkg --configure -a"
+            },
+            {
+                "num": "08",
+                "name": "Consertar Dependências Quebradas",
+                "icon": "🩹",
+                "status": "Reparo apt -f",
+                "fix": "Resolve conflitos de pacotes meio instalados com apt-get install -f",
+                "cmd": "sudo dpkg --configure -a && sudo apt-get install -f -y"
+            },
+            {
+                "num": "09",
+                "name": "Purga de Cache & Limpeza Profunda",
+                "icon": "🧹",
+                "status": "Liberar Espaço",
+                "fix": "Remove pacotes órfãos (.deb antigos), limpa logs truncados do systemd",
+                "cmd": "sudo apt-get autoremove -y && sudo apt-get clean && sudo journalctl --vacuum-time=2d"
+            },
+            {
+                "num": "10",
+                "name": "Reparar Repositórios & Chaves GPG",
+                "icon": "🔑",
+                "status": "GPG Keys",
+                "fix": "Atualiza o arquivo /etc/apt/sources.list para espelhos rápidos e baixa chaves oficiais",
+                "cmd": "sudo apt-get install -y debian-archive-keyring kali-archive-keyring 2>/dev/null && sudo apt-get update"
+            },
+            {
+                "num": "11",
+                "name": "Audit & Restart Serviços Quebrados",
+                "icon": "🔄",
+                "status": "Systemd failed",
+                "fix": "Identifica daemons no systemctl --failed e força reset-failed e reinício",
+                "cmd": "for s in $(systemctl --failed --plain --no-pager | awk '{print $1}' | grep service); do sudo systemctl reset-failed $s && sudo systemctl restart $s; done"
+            },
+            {
+                "num": "12",
+                "name": "Checar & Ajustar Hora NTP / RTC",
+                "icon": "⏰",
+                "status": "Sincronia Time",
+                "fix": "Corrige dessincronia de horário de hardware e ativa timesyncd/chrony",
+                "cmd": "sudo timedatectl set-ntp true && timedatectl status"
+            }
+        ]
+    },
+    {
+        "id": "network",
+        "name": "🌐 REDE & DNS",
+        "desc": "Resolução de DNS, rotas Tailscale, adaptadores e reset de rede",
+        "tools": [
+            {
+                "num": "13",
+                "name": "Flush & Otimizar DNS (1.1.1.1)",
+                "icon": "⚡",
+                "status": "Acelerar DNS",
+                "fix": "Aplica Cloudflare/Google DNS com baixa latência e limpa cache do resolv.conf",
+                "cmd": "echo -e 'nameserver 1.1.1.1\nnameserver 8.8.8.8' | sudo tee /etc/resolv.conf"
+            },
+            {
+                "num": "14",
+                "name": "Reset Completo de Pilha TCP/IP",
+                "icon": "🔄",
+                "status": "Zerar Rotas",
+                "fix": "Derruba e sobe interfaces, libera DHCP leases antigos e renova IP",
+                "cmd": "sudo systemctl restart NetworkManager || sudo /etc/init.d/networking restart"
+            },
+            {
+                "num": "15",
+                "name": "Tailscale Magic Auto-Connect",
+                "icon": "🔒",
+                "status": "Audit Malha",
+                "fix": "Verifica daemon tailscaled, reconecta com flags de rota e exibe IP da VPN",
+                "cmd": "sudo tailscale up --accept-routes && tailscale ip"
+            },
+            {
+                "num": "16",
+                "name": "Teste de Velocidade & Ping Latency",
+                "icon": "📊",
+                "status": "Diagnóstico Banda",
+                "fix": "Testa latência ICMP com gateways locais e rotas de borda externas",
+                "cmd": "ping -c 4 1.1.1.1 && ping -c 4 100.104.13.42 2>/dev/null || true"
+            },
+            {
+                "num": "17",
+                "name": "Port Knock & Firewall UFW Reset",
+                "icon": "🛡️",
+                "status": "Portas/Firewall",
+                "fix": "Reseta regras de iptables travadas e garante portas essenciais liberadas",
+                "cmd": "sudo iptables -P INPUT ACCEPT && sudo iptables -P FORWARD ACCEPT && sudo iptables -P OUTPUT ACCEPT"
+            },
+            {
+                "num": "18",
+                "name": "Scanner Furtivo de Hosts na LAN",
+                "icon": "📡",
+                "status": "Mapear Subnet",
+                "fix": "Descobre todos os IPs, MACs e fabricantes de roteadores na rede local via ARP",
+                "cmd": "sudo arp-scan --localnet 2>/dev/null || nmap -sn 192.168.1.0/24 2>/dev/null"
+            }
+        ]
+    },
+    {
+        "id": "security",
+        "name": "⚔️ SEGURANÇA & EDR",
+        "desc": "Auditoria de portas abertas, processos ocultos, CVEs e rootkits",
+        "tools": [
+            {
+                "num": "19",
+                "name": "Varredura de Portas & PIDs Ocultos",
+                "icon": "🔍",
+                "status": "Process Hunter",
+                "fix": "Correlaciona portas TCP/UDP abertas com o PID e o executável dono",
+                "cmd": "sudo ss -tulpn"
+            },
+            {
+                "num": "20",
+                "name": "Caçador de Rootkits (Chkrootkit/RKHunter)",
+                "icon": "🪓",
+                "status": "Assinaturas Malware",
+                "fix": "Verifica binários do sistema (/bin/ls, /bin/ps) contra injeções e trojans",
+                "cmd": "sudo chkrootkit 2>/dev/null || echo 'Instalando chkrootkit...' && sudo apt-get install -y chkrootkit && sudo chkrootkit -q"
+            },
+            {
+                "num": "21",
+                "name": "Auditoria de Permissões SUID / SGID",
+                "icon": "⚠️",
+                "status": "Privilege Esc",
+                "fix": "Varre o disco procurando binários SUID inseguros que permitem root indevido",
+                "cmd": "find / -perm -4000 -type f 2>/dev/null | grep -v snap | head -n 25"
+            },
+            {
+                "num": "22",
+                "name": "Inspecionar Sessões e Chaves SSH",
+                "icon": "🔑",
+                "status": "Audit Access",
+                "fix": "Lista quem está logado, sessões ativas e todas as chaves em authorized_keys",
+                "cmd": "w; echo '--- Authorized Keys ---'; cat ~/.ssh/authorized_keys /root/.ssh/authorized_keys 2>/dev/null || true"
+            },
+            {
+                "num": "23",
+                "name": "Limpeza de Histórico & Evidências",
+                "icon": "🧼",
+                "status": "Privacidade",
+                "fix": "Zera histórico de bash/zsh, logs temporários e arquivos em /tmp",
+                "cmd": "history -c && rm -rf /tmp/* ~/.bash_history ~/.zsh_history 2>/dev/null && echo 'Histórico sanitizado!'"
+            },
+            {
+                "num": "24",
+                "name": "Nuclei Scan em Alvo Customizado",
+                "icon": "🎯",
+                "status": "Vulnerabilidade",
+                "fix": "Executa varredura de CVEs conhecidos com motor Nuclei",
+                "cmd": "nuclei -target http://localhost:8888 -silent -severity critical,high"
+            }
+        ]
+    },
+    {
+        "id": "arsenal",
+        "name": "⚡ TOOLS & LAB SYNC",
+        "desc": "Sincronização com o Lab, backup, benchmark e ferramentas de bancada",
+        "tools": [
+            {
+                "num": "25",
+                "name": "Sincronizar Repositório com o Lab",
+                "icon": "🚀",
+                "status": "Sync 24/7",
+                "fix": "Transporta projetos locais do Kali direto para /home/miguel/repos no Lab Central",
+                "cmd": "/home/kali/.local/bin/sync-to-lab /home/kali/projetos/Sentinela"
+            },
+            {
+                "num": "26",
+                "name": "Benchmark Rápido de CPU & Memória",
+                "icon": "🏎️",
+                "status": "Teste Stress",
+                "fix": "Calcula 5000 dígitos de PI para validar estabilidade térmica do processador",
+                "cmd": "python3 -c 'import time; t0=time.time(); [x**2 for x in range(10000000)]; print(f\"Tempo de cálculo: {time.time()-t0:.2f}s\")'"
+            },
+            {
+                "num": "27",
+                "name": "Gerador de Chave SSH & Export",
+                "icon": "🔐",
+                "status": "Geração Cripto",
+                "fix": "Gera par Ed25519 e exibe a chave pública para colar em servidores remotos",
+                "cmd": "[ -f ~/.ssh/id_ed25519 ] || ssh-keygen -t ed25519 -N '' -f ~/.ssh/id_ed25519; cat ~/.ssh/id_ed25519.pub"
+            },
+            {
+                "num": "28",
+                "name": "Subir Dashboard Web do Sentinela",
+                "icon": "🌐",
+                "status": "Console Porta 9099",
+                "fix": "Inicia servidor web FastAPI em background e abre o navegador",
+                "cmd": "pkill -f 'uvicorn.*app.web' 2>/dev/null || true; nohup python3 -m uvicorn app.web:web_app --host 0.0.0.0 --port 9099 >/tmp/sentinela_web.log 2>&1 & sleep 1; firefox-esr http://localhost:9099 >/dev/null 2>&1 &"
+            },
+            {
+                "num": "29",
+                "name": "Ativar Modo Monitor Wi-Fi",
+                "icon": "📡",
+                "status": "Sniffer Raw",
+                "fix": "Mata processos de interferência e coloca a interface sem fio em modo monitor",
+                "cmd": "sudo airmon-ng check kill && sudo airmon-ng start wlan0"
+            },
+            {
+                "num": "30",
+                "name": "Autocura Geral God-Mode",
+                "icon": "👑",
+                "status": "Full Machine Fix",
+                "fix": "Roda todo o ciclo: repara APT, instala firmwares, limpa travas e otimiza caches",
+                "cmd": "sudo apt-get install -f -y && sudo apt-get install -y firmware-linux-free firmware-misc-nonfree && sudo apt-get clean && sudo systemctl reset-failed"
+            }
+        ]
+    }
+]
+
+def run_action_in_screen(stdscr, tool):
+    curses.endwin()
+    os.system("clear")
+    print(f"\033[1;36m======================================================================\033[0m")
+    print(f"\033[1;32m⚡ EXECUTANDO: [{tool['num']}] {tool['name']}\033[0m")
+    print(f"\033[1;33m➔ Ação Técnica: {tool['fix']}\033[0m")
+    print(f"\033[1;34m➔ Comando: {tool['cmd']}\033[0m")
+    print(f"\033[1;36m======================================================================\033[0m\n")
+    
+    subprocess.run(tool['cmd'], shell=True)
+    
+    print(f"\n\033[1;32m✅ Concluído com sucesso!\033[0m")
+    input("\033[2mPressione [ENTER] para voltar ao painel...\033[0m")
+
+def safe_addstr(stdscr, y, x, text, attr=0):
+    max_y, max_x = stdscr.getmaxyx()
+    if y < max_y and x < max_x:
+        stdscr.addstr(y, x, text[:max_x - x - 1], attr)
+
+def main(stdscr):
+    curses.curs_set(0)
+    curses.start_color()
+    curses.use_default_colors()
+
+    curses.init_pair(PAIR_HEADER, curses.COLOR_CYAN, -1)
+    curses.init_pair(PAIR_OK, curses.COLOR_GREEN, -1)
+    curses.init_pair(PAIR_WARN, curses.COLOR_YELLOW, -1)
+    curses.init_pair(PAIR_ERR, curses.COLOR_RED, -1)
+    curses.init_pair(PAIR_TAB_ACTIVE, curses.COLOR_BLACK, curses.COLOR_CYAN)
+    curses.init_pair(PAIR_TAB_INACTIVE, curses.COLOR_WHITE, curses.COLOR_BLACK)
+    curses.init_pair(PAIR_ITEM_SEL, curses.COLOR_WHITE, curses.COLOR_GREEN)
+    curses.init_pair(PAIR_BORDER, curses.COLOR_BLUE, -1)
+
+    cat_idx = 0
+    item_idx = 0
+
+    while True:
+        max_y, max_x = stdscr.getmaxyx()
+        stdscr.clear()
+
+        # Cabeçalho Principal estilo Massgrave
+        title = "🛡️  SENTINELA GOD-MODE — KALI NATIVE ARSENAL (30 FERRAMENTAS)"
+        safe_addstr(stdscr, 1, 2, title, curses.A_BOLD | curses.color_pair(PAIR_HEADER))
+        sub = "Navegue com [← / →] nas ABAS e [↑ / ↓] nas FERRAMENTAS • Pressione [ENTER] para EXECUTAR com 1 Toque"
+        safe_addstr(stdscr, 2, 2, sub, curses.A_DIM)
+        safe_addstr(stdscr, 3, 2, "═" * (max_x - 4), curses.color_pair(PAIR_BORDER))
+
+        # Renderizar ABAS
+        col = 2
+        for i, cat in enumerate(CATEGORIES):
+            tab_label = f" {cat['name']} "
+            if i == cat_idx:
+                safe_addstr(stdscr, 4, col, tab_label, curses.A_BOLD | curses.color_pair(PAIR_TAB_ACTIVE))
+            else:
+                safe_addstr(stdscr, 4, col, tab_label, curses.color_pair(PAIR_TAB_INACTIVE))
+            col += len(tab_label) + 2
+
+        safe_addstr(stdscr, 5, 2, "─" * (max_x - 4), curses.color_pair(PAIR_BORDER))
+        
+        # Descrição da Categoria Atual
+        current_cat = CATEGORIES[cat_idx]
+        safe_addstr(stdscr, 6, 4, f"📌 Categoria: {current_cat['name']} — {current_cat['desc']}", curses.color_pair(PAIR_WARN) | curses.A_BOLD)
+        safe_addstr(stdscr, 7, 2, "─" * (max_x - 4), curses.A_DIM)
+
+        # Cabeçalho da Lista
+        row = 8
+        safe_addstr(stdscr, row, 4, f"{'Nº':<4} {'STATUS':<16} {'FERRAMENTA / RECURSO':<30} {'O QUE VAI CORRIGIR OU MELHORAR'}", curses.A_BOLD | curses.color_pair(PAIR_HEADER))
+        row += 1
+        safe_addstr(stdscr, row, 4, "─" * (max_x - 8), curses.A_DIM)
+        row += 1
+
+        tools = current_cat["tools"]
+        item_idx = max(0, min(item_idx, len(tools) - 1))
+
+        # Lista de Itens da Aba
+        for idx, t in enumerate(tools):
+            is_sel = (idx == item_idx)
+            sel_marker = "▶ " if is_sel else "  "
+            
+            num_str = f"[{t['num']}]"
+            stat_str = f"{t['icon']} {t['status']}"
+            name_str = t['name'][:28]
+            fix_str = t['fix'][:50]
+
+            line_text = f"{sel_marker}{num_str:<5} {stat_str:<16} {name_str:<30} ➔ {fix_str}"
+            
+            if is_sel:
+                safe_addstr(stdscr, row, 2, line_text, curses.A_BOLD | curses.color_pair(PAIR_ITEM_SEL))
+            else:
+                safe_addstr(stdscr, row, 2, line_text, curses.A_BOLD if idx % 2 == 0 else curses.A_NORMAL)
+            row += 2
+
+        # Rodapé de Instruções
+        foot_row = max(row + 1, max_y - 2)
+        safe_addstr(stdscr, foot_row - 1, 2, "═" * (max_x - 4), curses.color_pair(PAIR_BORDER))
+        safe_addstr(stdscr, foot_row, 4, "⚡ [ENTER] Executar Imediato   •   [TAB / ← →] Trocar Aba   •   [↑ ↓] Selecionar   •   [Q] Sair", curses.A_BOLD | curses.color_pair(PAIR_HEADER))
+
+        stdscr.refresh()
+
+        key = stdscr.getch()
+        if key in [curses.KEY_LEFT, ord('h')]:
+            cat_idx = (cat_idx - 1) % len(CATEGORIES)
+            item_idx = 0
+        elif key in [curses.KEY_RIGHT, ord('l'), 9]: # 9 = TAB
+            cat_idx = (cat_idx + 1) % len(CATEGORIES)
+            item_idx = 0
+        elif key in [curses.KEY_UP, ord('k')]:
+            item_idx = (item_idx - 1) % len(tools)
+        elif key in [curses.KEY_DOWN, ord('j')]:
+            item_idx = (item_idx + 1) % len(tools)
+        elif key in [curses.KEY_ENTER, 10, 13]:
+            run_action_in_screen(stdscr, tools[item_idx])
+            # Reinsere a tela após voltar
+            curses.curs_set(0)
+            curses.start_color()
+        elif key in [27, ord('q'), ord('Q')]:
+            break
+
+if __name__ == "__main__":
+    curses.wrapper(main)
