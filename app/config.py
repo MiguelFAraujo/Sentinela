@@ -1,6 +1,7 @@
 """Sentinela — Centralized configuration."""
 
 import os
+import platform
 from pathlib import Path
 
 # ── AI Model ──────────────────────────────────────────────────
@@ -17,9 +18,19 @@ OLLAMA_API_URL: str = (
 # ── Scanner ───────────────────────────────────────────────────
 _IS_DOCKER = Path("/.dockerenv").exists()
 
-NMAP_PATH: list[str] = (
-    ["nmap"] if _IS_DOCKER else [r"C:\Program Files (x86)\Nmap\nmap.exe"]
-)
+
+def resolve_nmap_path(is_docker: bool, system: str) -> list[str]:
+    """Return platform-appropriate Nmap executable candidates."""
+    if is_docker or system != "Windows":
+        return ["nmap"]
+    return [
+        r"C:\Program Files (x86)\Nmap\nmap.exe",
+        r"C:\Program Files\Nmap\nmap.exe",
+        "nmap",
+    ]
+
+
+NMAP_PATH: list[str] = resolve_nmap_path(_IS_DOCKER, platform.system())
 
 # ── Server ────────────────────────────────────────────────────
 HOST: str = os.getenv("SENTINELA_HOST", "0.0.0.0")
